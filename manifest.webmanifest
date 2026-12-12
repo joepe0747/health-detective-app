@@ -1,0 +1,3 @@
+{"name":"Detective de Salud","short_name":"DetectiveSalud","start_url":"./","scope":"./","display":"standalone",
+"background_color":"#0f1716","theme_color":"#0f766e","lang":"es-AR",
+"icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}

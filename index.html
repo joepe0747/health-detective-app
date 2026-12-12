@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Detective de Salud</title>
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<style>
+:root{--bg:#f6f8f8;--card:#fff;--tx:#12201f;--mut:#5b6b6a;--pri:#0f766e;--bd:#d6dfde;--err:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1716;--card:#182321;--tx:#e6efee;--mut:#93a5a3;--pri:#2dd4bf;--bd:#2a3a38;--err:#f97066}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+main{max-width:720px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin:0 0 12px}
+h1{font-size:1.3rem;margin:.2em 0}h2{font-size:1.05rem;margin:.2em 0 .6em}
+input,select,textarea,button{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);width:100%;margin:4px 0}
+button{background:var(--pri);color:#fff;border:0;cursor:pointer;width:auto;padding:10px 16px}
+button.sec{background:transparent;color:var(--pri);border:1px solid var(--pri)}button.del{background:var(--err)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}.row>button{flex:0}
+.mut{color:var(--mut);font-size:.9rem}code{word-break:break-all}
+.ev{border-left:3px solid var(--pri);padding:4px 10px;margin:8px 0}
+svg.cuerpo{width:100%;max-width:240px;display:block;margin:0 auto}
+svg.cuerpo .z{fill:var(--bd);stroke:var(--mut);stroke-width:1.5;cursor:pointer}
+svg.cuerpo .z.sel{stroke:var(--pri);stroke-width:4}
+#toast{position:fixed;left:12px;right:12px;bottom:12px;background:var(--tx);color:var(--bg);padding:10px 14px;border-radius:8px;display:none}
+</style>
+</head>
+<body><main id="app">Cargando…</main><div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body></html>

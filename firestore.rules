@@ -1,0 +1,166 @@
+rules_version = '2';
+
+/**
+ * Health Detective App — Reglas de seguridad de Firestore (v1, beta cerrada)
+ *
+ * MODELO DE DATOS
+ *   usuarios/{uid}                       rol: 'paciente' | 'medico', creadoEn
+ *   casos/{casoId}                       titularUid, medicosAutorizados[] (uids), edadAprox, sexo, creadoEn
+ *     eventos/{eventoId}                 fecha, zonaCorporal, tipo, descripcion, intensidad   (escribe PACIENTE)
+ *     estudios/{estudioId}               fecha, tipo, resultado                               (escribe PACIENTE)
+ *     notasMedicas/{notaId}              autorUid, fecha, tipo, texto                         (escribe MÉDICO)
+ *     hipotesis/{hipotesisId}            evidencia, fuentes[], estado, borrador               (SOLO MÉDICO)
+ *     accesos/{accesoId}                 medicoUid, fecha, accion                             (auditoría, solo lectura)
+ *
+ * DECISIONES CLAVE
+ *  1. "medico" se valida con un custom claim (medicoVerificado) que SOLO se asigna
+ *     desde el Admin SDK tras verificar la matrícula. El campo 'rol' del documento
+ *     es autodeclarado y NO otorga permisos médicos.
+ *  2. El paciente controla el acceso: agrega/quita uids en medicosAutorizados.
+ *     Revocar = quitar el uid. Efecto inmediato en la siguiente lectura.
+ *  3. hipotesis/ es invisible para el paciente (evita alarma o automedicación).
+ *     Las escribe el Cloudflare Worker (Admin SDK, ignora estas reglas) o el médico.
+ *  4. Nunca guardar nombre, DNI ni fecha de nacimiento exacta: usar seudónimo, edadAprox.
+ *  5. accesos/ lo escribe solo el Worker/Cloud Function (el cliente no puede falsificar auditoría).
+ */
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ───────────── Helpers ─────────────
+    function autenticado() {
+      return request.auth != null;
+    }
+
+    function esMedicoVerificado() {
+      return autenticado() && request.auth.token.get('medicoVerificado', false) == true;
+    }
+
+    function esTitular(caso) {
+      return autenticado() && caso.titularUid == request.auth.uid;
+    }
+
+    function medicoAutorizado(caso) {
+      return esMedicoVerificado()
+        && !esTitular(caso)                                   // un titular nunca accede como médico a su propio caso
+        && request.auth.uid in caso.medicosAutorizados;
+    }
+
+    function casoDe(casoId) {
+      return get(/databases/$(database)/documents/casos/$(casoId)).data;
+    }
+
+    function soloCampos(permitidos) {
+      return request.resource.data.keys().hasOnly(permitidos);
+    }
+
+    function textoValido(campo, max) {
+      return campo is string && campo.size() > 0 && campo.size() <= max;
+    }
+
+    // ───────────── usuarios ─────────────
+    match /usuarios/{uid} {
+      allow read: if autenticado() && request.auth.uid == uid;
+
+      // El rol es solo informativo (UI). No concede permisos.
+      allow create: if autenticado()
+        && request.auth.uid == uid
+        && soloCampos(['rol', 'creadoEn'])
+        && request.resource.data.rol in ['paciente', 'medico']
+        && request.resource.data.creadoEn == request.time;
+
+      allow update, delete: if false;   // cambios de perfil vía backend
+    }
+
+    // ───────────── casos ─────────────
+    match /casos/{casoId} {
+      allow read: if esTitular(resource.data) || medicoAutorizado(resource.data);
+
+      allow create: if autenticado()
+        && request.resource.data.titularUid == request.auth.uid
+        && soloCampos(['titularUid', 'medicosAutorizados', 'edadAprox', 'sexo', 'seudonimo', 'creadoEn'])
+        && request.resource.data.medicosAutorizados == []
+        && request.resource.data.edadAprox is int
+        && request.resource.data.edadAprox >= 0 && request.resource.data.edadAprox <= 120
+        && request.resource.data.creadoEn == request.time;
+
+      // Solo el titular modifica; no puede cambiar la titularidad ni agrandar la lista sin límite.
+      allow update: if esTitular(resource.data)
+        && request.resource.data.titularUid == resource.data.titularUid
+        && request.resource.data.medicosAutorizados is list
+        && request.resource.data.medicosAutorizados.size() <= 10;
+
+      // Borrar el caso (derecho de supresión). Las subcolecciones se limpian con una Cloud Function.
+      allow delete: if esTitular(resource.data);
+
+      // ── eventos: carga el paciente, leen paciente y médicos autorizados ──
+      match /eventos/{eventoId} {
+        allow read: if esTitular(casoDe(casoId)) || medicoAutorizado(casoDe(casoId));
+
+        allow create, update: if esTitular(casoDe(casoId))
+          && soloCampos(['fecha', 'zonaCorporal', 'tipo', 'descripcion', 'intensidad'])
+          && request.resource.data.fecha is timestamp
+          && request.resource.data.zonaCorporal is string
+          && request.resource.data.tipo in ['sintoma', 'habito', 'exposicion', 'medicacion', 'otro']
+          && textoValido(request.resource.data.descripcion, 2000)
+          && (!('intensidad' in request.resource.data)
+              || (request.resource.data.intensidad is int
+                  && request.resource.data.intensidad >= 0
+                  && request.resource.data.intensidad <= 10));
+
+        allow delete: if esTitular(casoDe(casoId));
+      }
+
+      // ── estudios: carga el paciente ──
+      match /estudios/{estudioId} {
+        allow read: if esTitular(casoDe(casoId)) || medicoAutorizado(casoDe(casoId));
+
+        allow create, update: if esTitular(casoDe(casoId))
+          && soloCampos(['fecha', 'tipo', 'resultado'])
+          && request.resource.data.fecha is timestamp
+          && textoValido(request.resource.data.tipo, 200)
+          && textoValido(request.resource.data.resultado, 5000);
+
+        allow delete: if esTitular(casoDe(casoId));
+      }
+
+      // ── notasMedicas: escribe el médico, lee el médico autorizado y el titular ──
+      match /notasMedicas/{notaId} {
+        allow read: if esTitular(casoDe(casoId)) || medicoAutorizado(casoDe(casoId));
+
+        allow create: if medicoAutorizado(casoDe(casoId))
+          && soloCampos(['autorUid', 'fecha', 'tipo', 'texto'])
+          && request.resource.data.autorUid == request.auth.uid
+          && request.resource.data.fecha == request.time
+          && request.resource.data.tipo in ['examen_fisico', 'diagnostico', 'nota']
+          && textoValido(request.resource.data.texto, 5000);
+
+        // Cada médico edita/borra solo lo suyo.
+        allow update, delete: if medicoAutorizado(casoDe(casoId))
+          && resource.data.autorUid == request.auth.uid;
+      }
+
+      // ── hipotesis: EXCLUSIVO del médico autorizado (el paciente no las ve) ──
+      match /hipotesis/{hipotesisId} {
+        allow read: if medicoAutorizado(casoDe(casoId));
+
+        // Los borradores de IA los crea el Worker (Admin SDK). El médico solo confirma/descarta.
+        allow update: if medicoAutorizado(casoDe(casoId))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado'])
+          && request.resource.data.estado in ['borrador', 'confirmada', 'descartada'];
+
+        allow create, delete: if false;
+      }
+
+      // ── accesos: auditoría; el titular ve quién miró su caso ──
+      match /accesos/{accesoId} {
+        allow read: if esTitular(casoDe(casoId));
+        allow write: if false;   // solo Admin SDK
+      }
+    }
+
+    // Denegar todo lo demás por defecto.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
