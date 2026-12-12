@@ -37,9 +37,21 @@ const say = m => {
   t.textContent = m; t.style.display = "block";
   clearTimeout(tt); tt = setTimeout(() => (t.style.display = "none"), 4000);
 };
+/** Traduce errores de Firebase a mensajes entendibles. */
+const mensajeError = e => ({
+  "auth/invalid-credential": "Email o contraseña incorrectos. Si todavía no tenés cuenta, registrate en el primer cuadro.",
+  "auth/user-not-found": "Ese email no tiene cuenta. Registrate en el primer cuadro.",
+  "auth/wrong-password": "Contraseña incorrecta.",
+  "auth/email-already-in-use": "Ese email ya tiene cuenta: ingresá en el cuadro de abajo.",
+  "auth/weak-password": "La contraseña debe tener al menos 8 caracteres.",
+  "auth/invalid-email": "El email no es válido.",
+  "auth/network-request-failed": "Sin conexión. Revisá tu internet.",
+  "auth/too-many-requests": "Demasiados intentos. Esperá unos minutos.",
+  "permission-denied": "Sin permiso para esa acción.",
+}[e.code] ?? `Error: ${e.message}`);
 /** Ejecuta una acción mostrando errores legibles y registrándolos. */
 const safe = fn => async (...a) => {
-  try { await fn(...a); } catch (e) { console.error("[DS]", e); say(e.code === "permission-denied" ? "Sin permiso para esa acción." : `Error: ${e.message}`); }
+  try { await fn(...a); } catch (e) { console.error("[DS]", e); say(mensajeError(e)); }
 };
 const fecha = ts => ts?.toDate ? ts.toDate().toLocaleDateString("es-AR") : "";
 
@@ -72,27 +84,41 @@ function mapaCorporal(sel, onPick) {
 
 // ───────── Pantallas ─────────
 function pantallaLogin() {
-  const email = h("input", { type: "email", placeholder: "Email", autocomplete: "email" });
-  const pass = h("input", { type: "password", placeholder: "Contraseña (mín. 8)", autocomplete: "current-password" });
-  const rol = h("select", {}, h("option", { value: "paciente" }, "Soy paciente"), h("option", { value: "medico" }, "Soy médico/a"));
-  const consent = h("input", { type: "checkbox", style: "width:auto" });
-  show(h("div", { class: "card" },
-    h("h1", {}, "Detective de Salud"),
-    h("p", { class: "mut" }, "Herramienta de apoyo para consultar con tu médico. No diagnostica ni reemplaza una consulta."),
-    email, pass, rol,
-    h("label", { class: "mut" }, consent, " Acepto cargar datos de salud y que solo se compartan con quien yo autorice."),
-    h("div", { class: "row" },
-      h("button", { onclick: safe(async () => {
-        await signInWithEmailAndPassword(auth, email.value.trim(), pass.value);
-      }) }, "Ingresar"),
-      h("button", { class: "sec", onclick: safe(async () => {
-        if (!consent.checked) return say("Necesitás aceptar el consentimiento para registrarte.");
-        if (pass.value.length < 8) return say("La contraseña debe tener al menos 8 caracteres.");
-        const c = await createUserWithEmailAndPassword(auth, email.value.trim(), pass.value);
+  // ── Cuadro 1: crear cuenta (con consentimiento) ──
+  const rEmail = h("input", { type: "email", placeholder: "Tu email", autocomplete: "email" });
+  const rPass = h("input", { type: "password", placeholder: "Elegí una contraseña (mín. 8)", autocomplete: "new-password" });
+  const rol = h("select", {}, h("option", { value: "paciente" }, "🧍 Soy paciente"), h("option", { value: "medico" }, "👨‍⚕️ Soy médico/a"));
+  const consent = h("input", { type: "checkbox", style: "width:auto;margin-right:8px" });
+  // ── Cuadro 2: ingresar (ya tengo cuenta) ──
+  const iEmail = h("input", { type: "email", placeholder: "Tu email", autocomplete: "email" });
+  const iPass = h("input", { type: "password", placeholder: "Tu contraseña", autocomplete: "current-password" });
+
+  show(
+    h("div", { style: "text-align:center;margin:8px 0 16px" },
+      h("img", { src: "icon.svg", alt: "", width: 72, height: 72, style: "border-radius:16px" }),
+      h("h1", {}, "Detective de Salud"),
+      h("p", { class: "mut" }, "🔎 Herramienta de apoyo para consultar con tu médico. No diagnostica ni reemplaza una consulta.")),
+    h("div", { class: "card" },
+      h("h2", {}, "🆕 1. Crear cuenta"),
+      h("p", { class: "mut" }, "Si es la primera vez, empezá acá."),
+      rEmail, rPass, rol,
+      h("label", { class: "mut", style: "display:block;margin:8px 0" }, consent,
+        "Acepto cargar datos de salud y que solo se compartan con quien yo autorice."),
+      h("button", { style: "width:100%", onclick: safe(async () => {
+        if (!consent.checked) return say("Tildá el cuadradito de consentimiento para registrarte.");
+        if (rPass.value.length < 8) return say(mensajeError({ code: "auth/weak-password" }));
+        const c = await createUserWithEmailAndPassword(auth, rEmail.value.trim(), rPass.value);
         await setDoc(doc(db, "usuarios", c.user.uid), { rol: rol.value, creadoEn: serverTimestamp() });
         log("usuario creado", rol.value);
         location.reload();
-      }) }, "Registrarme"))));
+      }) }, "✅ Registrarme")),
+    h("p", { class: "mut", style: "text-align:center" }, "⬇️ ¿Ya tenés cuenta? Ingresá acá abajo ⬇️"),
+    h("div", { class: "card" },
+      h("h2", {}, "🔑 2. Ya tengo cuenta"),
+      iEmail, iPass,
+      h("button", { class: "sec", style: "width:100%", onclick: safe(async () => {
+        await signInWithEmailAndPassword(auth, iEmail.value.trim(), iPass.value);
+      }) }, "➡️ Ingresar")));
 }
 
 async function pantallaHome() {
