@@ -1,0 +1,8 @@
+name = "health-detective-app"
+main = "index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "health-detective-app"
+ALLOWED_ORIGIN = "https://joepe0747.github.io"
+GROQ_MODEL = "openai/gpt-oss-120b"
