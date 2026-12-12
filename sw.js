@@ -1,5 +1,5 @@
 // Service worker: solo cachea el shell de la app (mismo origen). Los datos clínicos (Firestore, otro origen) NUNCA se cachean aquí.
-const V = "ds-v3";
+const V = "ds-v4";
 const SHELL = ["./", "index.html", "app.js", "firebase-config.js", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

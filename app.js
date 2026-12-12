@@ -237,7 +237,18 @@ async function leerArchivo(file) {
     pdfjs.GlobalWorkerOptions.workerSrc = B + "pdf.worker.min.mjs";
     const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
     let t = "";
-    for (let p = 1; p <= pdf.numPages; p++) t += (await (await pdf.getPage(p)).getTextContent()).items.map(i => i.str).join(" ") + "\n";
+    for (let p = 1; p <= pdf.numPages; p++) {
+      let prev = null;
+      for (const it of (await (await pdf.getPage(p)).getTextContent()).items) {
+        if (prev) {
+          const salto = Math.abs(it.transform[5] - prev.transform[5]) > 2;
+          const hueco = it.transform[4] - (prev.transform[4] + prev.width);
+          t += salto ? "\n" : hueco > 1.5 ? " " : "";
+        }
+        t += it.str; prev = it;
+      }
+      t += "\n";
+    }
     if (t.trim().length < 20) throw new Error("El PDF no tiene texto legible (¿es una imagen escaneada?).");
     return t;
   }
@@ -266,8 +277,10 @@ function tarjetaIA(cref, reload) {
     const token = await auth.currentUser.getIdToken();
     const r = await fetch(`${WORKER_URL}/extraer`, { method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ texto: txt.value }) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error ?? "Error del servidor");
+    const raw = await r.text();
+    let d;
+    try { d = JSON.parse(raw); } catch { throw new Error(`El servidor respondió vacío o inválido (HTTP ${r.status}). Revisá los logs del Worker.`); }
+    if (!r.ok) throw new Error(d.error ?? `Error del servidor (HTTP ${r.status})`);
     log("borradores", d.eventos.length);
     const chks = d.eventos.map(e => {
       const c = h("input", { type: "checkbox", checked: "", style: "width:auto;margin-right:8px" });
