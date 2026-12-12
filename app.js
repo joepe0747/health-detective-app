@@ -9,7 +9,7 @@ import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWith
 import { getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, query, where,
   orderBy, serverTimestamp, Timestamp, arrayUnion, arrayRemove }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js";
+import { firebaseConfig, WORKER_URL } from "./firebase-config.js";
 
 const log = (...a) => console.log("[DS]", ...a);
 const fb = initializeApp(firebaseConfig);
@@ -210,6 +210,7 @@ async function pantallaCaso(id, zonaSel = null) {
   show(h("div", { class: "row" }, h("button", { class: "sec", onclick: pantallaHome }, "← Casos"), h("h1", {}, caso.seudonimo)),
     h("div", { class: "card" }, h("h2", {}, "Mapa corporal"), mapaCorporal(zonaSel, reload),
       h("p", { class: "mut" }, zonaSel ? `Filtrando: ${nombreZona(zonaSel)} (tocá de nuevo para ver todo)` : "Tocá una zona para filtrar o cargar eventos.")),
+    titular ? tarjetaIA(cref, reload) : null,
     titular ? formEvento : null,
     h("div", { class: "card" }, h("h2", {}, "Línea de tiempo"), ...tl, tl.length ? null : h("p", { class: "mut" }, "Sin eventos.")),
     notas, titular ? compartir : null,
@@ -217,6 +218,79 @@ async function pantallaCaso(id, zonaSel = null) {
       if (!confirm("¿Borrar el caso? Los eventos quedan huérfanos hasta que se active la limpieza automática.")) return;
       await deleteDoc(cref); pantallaHome();
     }) }, "Borrar caso") : null);
+}
+
+
+// ───────── Secretaria IA: ordena lo que la persona cuenta (o un archivo) en eventos ─────────
+const cargarScript = url => new Promise((ok, no) => {
+  const s = document.createElement("script"); s.src = url; s.onload = ok;
+  s.onerror = () => no(new Error("No se pudo cargar " + url)); document.head.append(s);
+});
+
+/** Extrae texto de PDF, Excel, CSV o TXT en el propio dispositivo (el archivo no se sube a ningún lado). */
+async function leerArchivo(file) {
+  if (file.size > 10 * 1024 * 1024) throw new Error("El archivo supera 10 MB.");
+  const n = file.name.toLowerCase();
+  if (n.endsWith(".pdf")) {
+    const V = "4.4.168", B = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${V}/`;
+    const pdfjs = await import(B + "pdf.min.mjs");
+    pdfjs.GlobalWorkerOptions.workerSrc = B + "pdf.worker.min.mjs";
+    const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+    let t = "";
+    for (let p = 1; p <= pdf.numPages; p++) t += (await (await pdf.getPage(p)).getTextContent()).items.map(i => i.str).join(" ") + "\n";
+    if (t.trim().length < 20) throw new Error("El PDF no tiene texto legible (¿es una imagen escaneada?).");
+    return t;
+  }
+  if (/\.(xlsx|xls)$/.test(n)) {
+    if (!window.XLSX) await cargarScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+    const wb = window.XLSX.read(await file.arrayBuffer());
+    return wb.SheetNames.map(s => `# ${s}\n` + window.XLSX.utils.sheet_to_csv(wb.Sheets[s])).join("\n");
+  }
+  if (/\.(csv|txt)$/.test(n)) return file.text();
+  throw new Error("Formato no soportado todavía. Usá PDF, Excel, CSV o TXT.");
+}
+
+function tarjetaIA(cref, reload) {
+  const txt = h("textarea", { rows: 5, placeholder: "Contale lo que te pasa, o subí un PDF/Excel/CSV. El texto del archivo aparece acá para que lo revises y borres nombres antes de enviarlo." });
+  const file = h("input", { type: "file", accept: ".pdf,.xlsx,.xls,.csv,.txt" });
+  const out = h("div");
+  file.addEventListener("change", safe(async () => {
+    if (!file.files[0]) return;
+    say("Leyendo archivo…");
+    txt.value = (await leerArchivo(file.files[0])).trim().slice(0, 15000);
+    say("Revisá el texto y tapá nombres antes de analizar.");
+  }));
+  const analizar = safe(async () => {
+    if (!WORKER_URL || WORKER_URL.includes("REEMPLAZAR")) return say("Falta configurar WORKER_URL.");
+    say("Analizando…");
+    const token = await auth.currentUser.getIdToken();
+    const r = await fetch(`${WORKER_URL}/extraer`, { method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ texto: txt.value }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error ?? "Error del servidor");
+    log("borradores", d.eventos.length);
+    const chks = d.eventos.map(e => {
+      const c = h("input", { type: "checkbox", checked: "", style: "width:auto;margin-right:8px" });
+      return { e, c, fila: h("label", { class: "ev", style: "display:block" }, c,
+        h("strong", {}, `${e.fecha ?? "sin fecha"} · ${nombreZona(e.zonaCorporal)} · ${e.tipo}`), h("div", {}, e.descripcion)) };
+    });
+    out.replaceChildren(h("p", { class: "mut" }, "📝 Borrador de la IA: revisá y destildá lo que no sea correcto. Nada se guardó todavía."),
+      ...chks.map(x => x.fila),
+      d.faltantes.length ? h("p", { class: "mut" }, "❓ Datos que faltan: " + d.faltantes.join(" · ")) : null,
+      chks.length ? h("button", { onclick: safe(async () => {
+        let n = 0;
+        for (const { e, c } of chks) if (c.checked) {
+          const ev = { fecha: Timestamp.fromDate(new Date((e.fecha ?? new Date().toISOString().slice(0, 10)) + "T12:00:00")),
+            zonaCorporal: e.zonaCorporal, tipo: e.tipo, descripcion: e.descripcion };
+          if (e.intensidad != null) ev.intensidad = e.intensidad;
+          await addDoc(collection(cref, "eventos"), ev); n++;
+        }
+        log("eventos guardados", n); reload(null);
+      }) }, "💾 Guardar seleccionados") : h("p", {}, "No encontré eventos en ese texto."));
+  });
+  return h("div", { class: "card" }, h("h2", {}, "🗣️ Contale a la IA"),
+    h("p", { class: "mut" }, "La IA solo ordena lo que contás: no diagnostica. No escribas nombres reales ni DNI."),
+    txt, file, h("button", { onclick: analizar }, "🔎 Analizar"), out);
 }
 
 // ───────── Arranque ─────────
