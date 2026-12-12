@@ -12,7 +12,7 @@ const TIPOS = ["sintoma", "habito", "exposicion", "medicacion", "otro"];
 const MAX_TEXTO = 15000;
 let jwks = { keys: null, t: 0 };
 
-const json = (o, status, origin) => new Response(JSON.stringify(o), { status, headers: {
+const json = (o, status, origin) => new Response(status === 204 ? null : JSON.stringify(o), { status, headers: {
   "Content-Type": "application/json", "Access-Control-Allow-Origin": origin,
   "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "POST, OPTIONS", "Vary": "Origin" } });
 
