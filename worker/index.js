@@ -62,13 +62,17 @@ export default {
       const hoy = new Date().toISOString().slice(0, 10);
       const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
-        headers: { Authorization: `Bearer ${env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${String(env.GROQ_API_KEY ?? "").trim()}`, "Content-Type": "application/json" },   // trim: evita espacios o saltos de línea al pegar la clave
         body: JSON.stringify({ model: env.GROQ_MODEL ?? "openai/gpt-oss-120b", temperature: 0.1,
           response_format: { type: "json_object" },
           messages: [{ role: "system", content: SISTEMA(hoy) }, { role: "user", content: limpiar(texto) }] }),
       });
       console.log("groq", r.status, "chars", texto.length, "uid", uid.slice(0, 6));
-      if (!r.ok) return json({ error: "La IA no respondió, probá de nuevo." }, 502, origin);
+      if (!r.ok) {
+        // Registramos el motivo que informa Groq (mensaje de error de la API; no incluye tu texto) para poder diagnosticar.
+        console.log("groq_error", (await r.text()).slice(0, 300), "key_len", String(env.GROQ_API_KEY ?? "").trim().length);
+        return json({ error: `La IA no respondió (código ${r.status}). Probá de nuevo.` }, 502, origin);
+      }
       const out = JSON.parse((await r.json()).choices?.[0]?.message?.content ?? "{}");
 
       // Validación estricta: nunca confiar en la salida del modelo.
