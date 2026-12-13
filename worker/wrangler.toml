@@ -2,6 +2,9 @@ name = "health-detective-app"
 main = "index.js"
 compatibility_date = "2026-01-01"
 
+[observability]
+enabled = true
+
 [vars]
 FIREBASE_PROJECT_ID = "health-detective-app"
 ALLOWED_ORIGIN = "https://joepe0747.github.io"
